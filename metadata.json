@@ -1,0 +1,8 @@
+{
+  "name": "ReelPlan",
+  "description": "Mobile-first 7-day Instagram Reels content planner with hooks, scripts, shot lists, and trend research.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

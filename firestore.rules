@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // --- Reusable Hardened Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && (
+          request.auth.token.get('admin', false) == true
+          || request.auth.token.email == 'vasujindal2008@gmail.com'
+        );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'tier', 'plansGeneratedCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'tier', 'plansGeneratedCount',
+          'preferredLanguage', 'weeklyGoalTarget', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.tier in ['free', 'creator', 'pro']
+        && data.plansGeneratedCount is int
+        && data.plansGeneratedCount >= 0
+        && data.plansGeneratedCount <= 1000
+        && (!('preferredLanguage' in data) || data.preferredLanguage in ['English', 'Hindi', 'Hinglish'])
+        && (!('weeklyGoalTarget' in data) || (data.weeklyGoalTarget is int && data.weeklyGoalTarget >= 3 && data.weeklyGoalTarget <= 7))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReelPlan(data, userId, planId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'niche', 'targetAudience', 'goal', 'language',
+          'tone', 'postsPerWeek', 'faceOnCamera', 'gear', 'planSummary',
+          'days', 'trends', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'niche', 'targetAudience', 'goal', 'language',
+          'regionalNote', 'tone', 'postsPerWeek', 'faceOnCamera', 'gear',
+          'pastPostsNote', 'voiceProfile', 'insightsSummary', 'lastWeekSummary',
+          'trendNotice', 'planSummary', 'days', 'trends', 'generationTimeMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == planId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.niche is string
+        && data.niche.size() >= 2
+        && data.niche.size() <= 150
+        && data.targetAudience is string
+        && data.targetAudience.size() >= 2
+        && data.targetAudience.size() <= 200
+        && data.goal in ['grow_followers', 'get_views', 'sell_product', 'personal_brand']
+        && data.language in ['English', 'Hindi', 'Hinglish']
+        && (!('regionalNote' in data) || (data.regionalNote is string && data.regionalNote.size() <= 150))
+        && data.tone in ['funny', 'educational', 'motivational', 'storytelling', 'calm']
+        && data.postsPerWeek is int
+        && data.postsPerWeek >= 3
+        && data.postsPerWeek <= 7
+        && data.faceOnCamera in ['yes', 'no', 'sometimes']
+        && data.gear in ['phone_only', 'phone_tripod', 'full_setup']
+        && (!('pastPostsNote' in data) || (data.pastPostsNote is string && data.pastPostsNote.size() <= 3000))
+        && (!('voiceProfile' in data) || (data.voiceProfile is map && data.voiceProfile.keys().size() <= 10))
+        && (!('insightsSummary' in data) || (data.insightsSummary is map && data.insightsSummary.keys().size() <= 12))
+        && (!('lastWeekSummary' in data) || (data.lastWeekSummary is string && data.lastWeekSummary.size() <= 600))
+        && (!('trendNotice' in data) || (data.trendNotice is string && data.trendNotice.size() <= 200))
+        && data.planSummary is string
+        && data.planSummary.size() >= 1
+        && data.planSummary.size() <= 1000
+        && data.days is list
+        && data.days.size() >= 1
+        && data.days.size() <= 7
+        && data.days[0] is map
+        && data.trends is list
+        && data.trends.size() <= 15
+        && (data.trends.size() == 0 || data.trends[0] is map)
+        && (!('generationTimeMs' in data) || (data.generationTimeMs is int && data.generationTimeMs >= 0 && data.generationTimeMs <= 600000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && ((isVerifiedUser() && isOwner(userId)) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().tier == 'free'
+        && incoming().plansGeneratedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
+            && incoming().uid == existing().uid
+            && incoming().tier == existing().tier
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().plansGeneratedCount >= existing().plansGeneratedCount
+            && incoming().plansGeneratedCount <= existing().plansGeneratedCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'preferredLanguage', 'weeklyGoalTarget',
+              'plansGeneratedCount', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      // --- Subcollection: /users/{userId}/plans/{planId} ---
+      match /plans/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && ((isVerifiedUser() && isOwner(userId)) || isAdmin());
+
+        allow list: if isValidId(userId)
+          && (
+            (isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid)
+            || isAdmin()
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidReelPlan(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.plansGeneratedCount
+            == get(/databases/$(database)/documents/users/$(userId)).data.plansGeneratedCount + 1;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidReelPlan(incoming(), userId, planId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['days', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // --- Public Read-Only Config (Maintenance flag & banner) ---
+    match /publicConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // --- Admin / Server-Only Collections (Zero direct user access) ---
+    match /codes/{codeId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /adminSettings/{settingId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /feedback/{feedbackId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /systemErrors/{errorId} {
+      allow read, write: if isAdmin();
+    }
+
+    // --- Global Default-Deny Catch-All ---
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
